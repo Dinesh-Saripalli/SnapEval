@@ -1,0 +1,7 @@
+node_modules/
+dist/
+public/assets/
+# Training photos of your own set stay local (step 4).
+training-data/
+*.log
+.claude/settings.local.json

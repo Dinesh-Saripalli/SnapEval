@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1d1f23" />
+    <title>SnapEval</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>SnapEval</h1>
+      <span class="tag">photo → engine</span>
+    </header>
+
+    <!-- 1. Take or upload a photo -->
+    <section id="screen-capture" class="screen">
+      <div class="viewfinder">
+        <video id="video" playsinline muted></video>
+        <div class="guide" aria-hidden="true"></div>
+        <p id="camera-msg" class="camera-msg" hidden></p>
+      </div>
+      <p class="hint">Fit the whole board inside the square. Straight overhead or slightly angled both work.</p>
+      <div class="row">
+        <button id="shutter" class="primary big" disabled>Take photo</button>
+      </div>
+      <div class="row">
+        <label class="button">
+          Upload photo
+          <input id="upload" type="file" accept="image/*" hidden />
+        </label>
+        <button id="skip-photo">Set up by hand</button>
+      </div>
+    </section>
+
+    <!-- 2. Place the board corners -->
+    <section id="screen-corners" class="screen" hidden>
+      <p class="hint">Drag the four yellow dots onto the outer corners of the 64 squares (not the board's border). The green grid should sit on the squares.</p>
+      <div class="corner-stage"><canvas id="corner-canvas"></canvas></div>
+      <div class="row">
+        <button id="retake">Retake</button>
+        <button id="corners-done" class="primary">Use these corners</button>
+      </div>
+    </section>
+
+    <!-- 3. Edit and export -->
+    <section id="screen-edit" class="screen" hidden>
+      <div class="edit-layout">
+        <div class="boards">
+          <div id="board" class="board"></div>
+          <details id="ref-wrap" class="ref" hidden open>
+            <summary>Your photo</summary>
+            <canvas id="ref"></canvas>
+          </details>
+        </div>
+
+        <div class="panel">
+          <div class="palette" id="palette" role="toolbar" aria-label="Piece to place"></div>
+          <p class="hint small">Pick a piece, then tap squares. Tap a square holding the same piece to clear it.</p>
+
+          <div class="row wrap">
+            <div class="seg" role="radiogroup" aria-label="Side to move">
+              <button data-turn="w" class="on">White to move</button>
+              <button data-turn="b">Black to move</button>
+            </div>
+          </div>
+
+          <fieldset class="castling">
+            <legend>Castling allowed</legend>
+            <label><input type="checkbox" data-castle="K" /> White O-O</label>
+            <label><input type="checkbox" data-castle="Q" /> White O-O-O</label>
+            <label><input type="checkbox" data-castle="k" /> Black O-O</label>
+            <label><input type="checkbox" data-castle="q" /> Black O-O-O</label>
+          </fieldset>
+
+          <div class="row wrap">
+            <button id="rotate" title="Turn the position 90° clockwise">Rotate 90°</button>
+            <button id="flip">View as Black</button>
+            <button id="start-pos">Start position</button>
+            <button id="clear">Clear</button>
+          </div>
+
+          <ul id="problems" class="problems"></ul>
+
+          <div class="export">
+            <button id="to-lichess" class="primary">Open in Lichess</button>
+            <button id="to-chesscom" class="primary">Open in Chess.com</button>
+            <button id="copy-fen">Copy FEN</button>
+          </div>
+          <code id="fen" class="fen"></code>
+          <p id="toast" class="toast" role="status"></p>
+
+          <div class="row">
+            <button id="new-photo">New photo</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
