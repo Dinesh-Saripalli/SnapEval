@@ -4,7 +4,7 @@ Starts from chesscog's ResNet18 occupancy weights (MIT; already trained on chess
 Data: training-data/real (start positions) and training-data/examples/*.json, which the
 app's "Save as training example" button produces.
 
-    ml/.venv/Scripts/python ml/finetune.py --holdout   # leave-one-photo-out accuracy
+    ml/.venv/Scripts/python ml/finetune.py --holdout   # leave-one-position-out accuracy
     ml/.venv/Scripts/python ml/finetune.py --export    # train on everything, write public/models/squares.onnx
 """
 import argparse
@@ -87,7 +87,8 @@ def score(model, ex):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--holdout", action="store_true")
+    ap.add_argument("--holdout", nargs="*", metavar="GROUP",
+                    help="hold out each position group in turn (all groups if none named)")
     ap.add_argument("--export", action="store_true")
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--arch", choices=["mnv3", "resnet18"], default="mnv3")
@@ -97,13 +98,18 @@ def main():
     random.seed(0); torch.manual_seed(0)
     examples = load_examples(ROOT / "training-data")
     print(f"{len(examples)} photos, training on {DEVICE}", flush=True)
-    if a.holdout:
-        tot = np.zeros(3)
-        for ex in examples:
-            sq, pc, n = score(train([e for e in examples if e is not ex], a.epochs), ex)
-            tot += (sq, pc, n)
-            print(f"  held out {ex['name']}: squares {sq}/64, pieces {pc}/{n}", flush=True)
-        print(f"squares {tot[0] / 64 / len(examples):.1%}, pieces {tot[1] / tot[2]:.1%}")
+    if a.holdout is not None:
+        # Hold out a whole position at a time: the same position from another angle would leak.
+        groups = a.holdout or sorted({e["group"] for e in examples})
+        tot = np.zeros(4)
+        for g in groups:
+            test = [e for e in examples if e["group"] == g]
+            model = train([e for e in examples if e["group"] != g], a.epochs)
+            for ex in test:
+                sq, pc, n = score(model, ex)
+                tot += (sq, pc, n, 1)
+                print(f"  held out {g}/{ex['name']}: squares {sq}/64, pieces {pc}/{n}", flush=True)
+        print(f"squares {tot[0] / 64 / tot[3]:.1%}, pieces {tot[1] / tot[2]:.1%} over {int(tot[3])} photos")
     if a.export:
         model = train(examples, a.epochs)
         out = ROOT / "public" / "models"

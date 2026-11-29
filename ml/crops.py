@@ -97,9 +97,10 @@ def load_examples(root: Path) -> list[dict]:
             for _ in range(t["turns"]):
                 labels = rotate_cw(labels)
             out.append({"name": f"real/{name}", "image": Image.open(real / f"{name}.webp").convert("RGB"),
-                        "corners": t["corners"], "labels": labels})
+                        "corners": t["corners"], "labels": labels, "group": "start"})
     for p in sorted((root / "examples").glob("*.json")) if (root / "examples").exists() else []:
         ex = json.loads(p.read_text())
         img = Image.open(io.BytesIO(base64.b64decode(ex["image"].split(",", 1)[1]))).convert("RGB")
-        out.append({"name": p.stem, "image": img, "corners": ex["corners"], "labels": rows_to_labels(ex["rows"])})
+        out.append({"name": p.stem, "image": img, "corners": ex["corners"], "labels": rows_to_labels(ex["rows"]),
+                    "group": ex.get("group", p.stem)})
     return out
