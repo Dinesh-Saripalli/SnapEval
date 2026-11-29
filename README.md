@@ -16,7 +16,7 @@ The board's printed coordinates are never used. White always plays from the e1 s
 ## Roadmap
 
 - [x] **Step 1:** manual path: capture, corners, editor, legality, export
-- [ ] **Step 2:** automatic board-corner detection and orientation from the pieces
+- [x] **Step 2:** automatic board-corner detection (orientation scoring is ready; it switches on with step 3)
 - [ ] **Step 3:** on-device piece recognition (ONNX Runtime Web)
 - [ ] **Step 4:** "Save as training example" and fine-tuning on your own set
 

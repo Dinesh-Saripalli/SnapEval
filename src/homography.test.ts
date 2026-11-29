@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apply, homography, squareCorners } from "./homography";
+import { apply, fitHomography, homography, invert, squareCorners } from "./homography";
 
 describe("homography", () => {
   const quad = [
@@ -24,6 +24,24 @@ describe("homography", () => {
     const p = apply(back, apply(fwd, { x: 333, y: 517 }));
     expect(p.x).toBeCloseTo(333, 6);
     expect(p.y).toBeCloseTo(517, 6);
+  });
+
+  it("least-squares fit recovers a known homography from many points", () => {
+    const truth = homography(squareCorners(8), quad);
+    const grid = [];
+    for (let y = 0; y <= 8; y++) for (let x = 0; x <= 8; x++) grid.push({ x, y });
+    const fit = fitHomography(grid, grid.map((p) => apply(truth, p)));
+    const q = apply(fit, { x: 3.5, y: 6.25 });
+    const t = apply(truth, { x: 3.5, y: 6.25 });
+    expect(q.x).toBeCloseTo(t.x, 4);
+    expect(q.y).toBeCloseTo(t.y, 4);
+  });
+
+  it("invert undoes a matrix", () => {
+    const m = homography(squareCorners(8), quad);
+    const p = apply(invert(m), apply(m, { x: 2, y: 7 }));
+    expect(p.x).toBeCloseTo(2, 6);
+    expect(p.y).toBeCloseTo(7, 6);
   });
 
   it("rejects degenerate corners", () => {

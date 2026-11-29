@@ -4,6 +4,7 @@ import {
   checkPosition,
   gridFromPlacement,
   lichessUrl,
+  orientationFromPieces,
   chesscomUrl,
   possibleCastling,
   rotateClockwise,
@@ -97,6 +98,41 @@ describe("legality", () => {
   it("notes checkmate", () => {
     const { warnings } = checkPosition(g("7k/6Q1/6K1/8/8/8/8/8"), "b");
     expect(warnings[0].message).toMatch(/checkmated/);
+  });
+});
+
+describe("orientation from pieces", () => {
+  const middlegame = g("r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP3PPP/R2QKB1R");
+
+  it("leaves a correctly oriented position alone", () => {
+    expect(orientationFromPieces(startGrid())).toMatchObject({ turns: 0 });
+    expect(orientationFromPieces(middlegame).turns).toBe(0);
+  });
+
+  it("undoes any rotation, including a board set up with the pieces swapped", () => {
+    for (let k = 1; k < 4; k++) {
+      let rotated = middlegame;
+      for (let i = 0; i < k; i++) rotated = rotateClockwise(rotated);
+      const { turns, confidence } = orientationFromPieces(rotated);
+      expect((k + turns) % 4).toBe(0);
+      expect(confidence).toBeGreaterThan(0.5);
+    }
+  });
+
+  it("is unsure when advanced pawns make the sides ambiguous", () => {
+    // Passed pawns past the middle look like the board turned round: leave it to the rotate button.
+    expect(orientationFromPieces(g("8/8/1P2k3/8/8/4p3/3K4/8")).confidence).toBeLessThan(0.5);
+  });
+
+  it("never leaves a pawn on its own back rank", () => {
+    // White pawn on h2, swapped round it would stand on a8-rank 1... rule must win over piece spread.
+    let grid = g("4k3/8/8/8/8/8/7P/4K3");
+    grid = rotateClockwise(rotateClockwise(grid));
+    expect(orientationFromPieces(grid).turns).toBe(2);
+  });
+
+  it("has no confidence on an empty board", () => {
+    expect(orientationFromPieces(g("8/8/8/8/8/8/8/8")).confidence).toBe(0);
   });
 });
 

@@ -18,6 +18,7 @@
         <video id="video" playsinline muted></video>
         <div class="guide" aria-hidden="true"></div>
         <p id="camera-msg" class="camera-msg" hidden></p>
+        <div id="busy" class="busy" hidden><span class="spinner"></span>Finding the board…</div>
       </div>
       <p class="hint">Fit the whole board inside the square. Straight overhead or slightly angled both work.</p>
       <div class="row">
@@ -34,6 +35,7 @@
 
     <!-- 2. Place the board corners -->
     <section id="screen-corners" class="screen" hidden>
+      <p id="corners-msg" class="notice" hidden></p>
       <p class="hint">Drag the four yellow dots onto the outer corners of the 64 squares (not the board's border). The green grid should sit on the squares.</p>
       <div class="corner-stage"><canvas id="corner-canvas"></canvas></div>
       <div class="row">
@@ -90,6 +92,7 @@
           <p id="toast" class="toast" role="status"></p>
 
           <div class="row">
+            <button id="adjust-corners" hidden>Adjust corners</button>
             <button id="new-photo">New photo</button>
           </div>
         </div>

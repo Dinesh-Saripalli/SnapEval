@@ -16,6 +16,70 @@ export function homography(src: Point[], dst: Point[]): Matrix {
   return [...h, 1];
 }
 
+/**
+ * Least-squares homography mapping src[i] to dst[i] for 4 or more pairs.
+ * Points are normalized first (Hartley) so the solve stays well conditioned.
+ */
+export function fitHomography(src: Point[], dst: Point[]): Matrix {
+  if (src.length < 4 || src.length !== dst.length) throw new Error("need 4+ point pairs");
+  const ns = normalizer(src);
+  const nd = normalizer(dst);
+  const s = src.map((p) => apply(ns, p));
+  const d = dst.map((p) => apply(nd, p));
+  // Normal equations (A^T A) h = A^T b with h9 = 1.
+  const AtA = Array.from({ length: 8 }, () => new Array<number>(9).fill(0));
+  const addRow = (row: number[], rhs: number) => {
+    for (let i = 0; i < 8; i++) {
+      for (let j = 0; j < 8; j++) AtA[i][j] += row[i] * row[j];
+      AtA[i][8] += row[i] * rhs;
+    }
+  };
+  for (let i = 0; i < s.length; i++) {
+    const { x, y } = s[i];
+    const { x: u, y: v } = d[i];
+    addRow([x, y, 1, 0, 0, 0, -u * x, -u * y], u);
+    addRow([0, 0, 0, x, y, 1, -v * x, -v * y], v);
+  }
+  const hn = [...solve(AtA), 1];
+  // Undo the normalization: H = nd^-1 * Hn * ns
+  return normalize(multiply(multiply(invert(nd), hn), ns));
+}
+
+function normalizer(pts: Point[]): Matrix {
+  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+  const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  const md = pts.reduce((a, p) => a + Math.hypot(p.x - cx, p.y - cy), 0) / pts.length || 1;
+  const k = Math.SQRT2 / md;
+  return [k, 0, -k * cx, 0, k, -k * cy, 0, 0, 1];
+}
+
+export function multiply(a: Matrix, b: Matrix): Matrix {
+  const out = new Array<number>(9).fill(0);
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 3; c++)
+      for (let k = 0; k < 3; k++) out[r * 3 + c] += a[r * 3 + k] * b[k * 3 + c];
+  return out;
+}
+
+export function invert(m: Matrix): Matrix {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-15) throw new Error("matrix is singular");
+  const inv = [
+    A, -(b * i - c * h), b * f - c * e,
+    B, a * i - c * g, -(a * f - c * d),
+    C, -(a * h - b * g), a * e - b * d,
+  ];
+  return inv.map((v) => v / det);
+}
+
+function normalize(m: Matrix): Matrix {
+  return m.map((v) => v / m[8]);
+}
+
 export function apply(m: Matrix, p: Point): Point {
   const w = m[6] * p.x + m[7] * p.y + m[8];
   return { x: (m[0] * p.x + m[1] * p.y + m[2]) / w, y: (m[3] * p.x + m[4] * p.y + m[5]) / w };
@@ -36,6 +100,18 @@ function solve(A: number[][]): number[] {
     }
   }
   return A.map((row, i) => row[n] / row[i]);
+}
+
+/** Four points sorted clockwise on screen, starting from the one nearest the image's top-left. */
+export function orderClockwise(points: Point[]): Point[] {
+  const cx = points.reduce((s, p) => s + p.x, 0) / 4;
+  const cy = points.reduce((s, p) => s + p.y, 0) / 4;
+  const byAngle = [...points].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  let start = 0;
+  byAngle.forEach((p, i) => {
+    if (p.x + p.y < byAngle[start].x + byAngle[start].y) start = i;
+  });
+  return [0, 1, 2, 3].map((i) => byAngle[(start + i) % 4]);
 }
 
 /** Square corners in order top-left, top-right, bottom-right, bottom-left. */

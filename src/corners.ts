@@ -1,5 +1,5 @@
 // Drag four handles onto the board's outer corners; an 8x8 grid previews the result.
-import { apply, homography, squareCorners, type Point } from "./homography";
+import { apply, homography, orderClockwise, squareCorners, type Point } from "./homography";
 
 const HANDLE_HIT = 36; // touch radius in CSS pixels
 const LOUPE = 110; // magnifier diameter in CSS pixels
@@ -13,16 +13,20 @@ export class CornerEditor {
   private pointer: Point | null = null;
   corners: Point[] = [];
 
-  constructor(private canvas: HTMLCanvasElement, private image: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, private image: HTMLCanvasElement, initial?: Point[]) {
     this.ctx = canvas.getContext("2d")!;
     const { width: w, height: h } = image;
     const inset = 0.15;
-    this.corners = [
-      { x: w * inset, y: h * inset },
-      { x: w * (1 - inset), y: h * inset },
-      { x: w * (1 - inset), y: h * (1 - inset) },
-      { x: w * inset, y: h * (1 - inset) },
-    ];
+    // Keep detected corners on the photo so every handle can be grabbed.
+    const clamp = (p: Point) => ({ x: Math.max(0, Math.min(w, p.x)), y: Math.max(0, Math.min(h, p.y)) });
+    this.corners = initial
+      ? initial.map(clamp)
+      : [
+          { x: w * inset, y: h * inset },
+          { x: w * (1 - inset), y: h * inset },
+          { x: w * (1 - inset), y: h * (1 - inset) },
+          { x: w * inset, y: h * (1 - inset) },
+        ];
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointermove", this.onMove);
     canvas.addEventListener("pointerup", this.onUp);
@@ -41,17 +45,7 @@ export class CornerEditor {
 
   /** Corners sorted clockwise from top-left, whatever order the user dragged them into. */
   orderedCorners(): Point[] {
-    const cx = this.corners.reduce((s, p) => s + p.x, 0) / 4;
-    const cy = this.corners.reduce((s, p) => s + p.y, 0) / 4;
-    const byAngle = [...this.corners].sort(
-      (a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx),
-    );
-    // Start from the corner nearest the image's top-left.
-    let start = 0;
-    byAngle.forEach((p, i) => {
-      if (p.x + p.y < byAngle[start].x + byAngle[start].y) start = i;
-    });
-    return [0, 1, 2, 3].map((i) => byAngle[(start + i) % 4]);
+    return orderClockwise(this.corners);
   }
 
   private layout = () => {

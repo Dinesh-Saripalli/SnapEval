@@ -191,6 +191,51 @@ export function checkPosition(grid: Grid, turn: Color): Check {
   return { errors, warnings };
 }
 
+export interface Orientation {
+  /** Clockwise quarter turns to apply so White ends up on ranks 1-2. */
+  turns: number;
+  /** 0 = no idea, 1 = clear-cut. */
+  confidence: number;
+}
+
+/**
+ * Guess which side White sits on from the pieces alone (never the board's printed
+ * coordinates or square colours), by scoring all four rotations.
+ */
+export function orientationFromPieces(grid: Grid): Orientation {
+  const scores: number[] = [];
+  let g = grid;
+  for (let turns = 0; turns < 4; turns++) {
+    scores.push(sideScore(g));
+    g = rotateClockwise(g);
+  }
+  const ranked = scores.map((s, turns) => ({ s, turns })).sort((a, b) => b.s - a.s);
+  const [best, second] = ranked;
+  const spread = best.s - second.s;
+  // With only a few pieces left, any arrangement is plausible, so trust the guess less.
+  const pieces = grid.flat().filter(Boolean).length;
+  const confidence = spread <= 0 ? 0 : Math.min(1, spread / 12) * Math.min(1, pieces / 12);
+  return { turns: best.turns, confidence };
+}
+
+/** Higher when White's pieces sit at the bottom and Black's at the top. */
+function sideScore(grid: Grid): number {
+  let score = 0;
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) {
+      const p = grid[r][c];
+      if (!p) continue;
+      const fromCentre = r - 3.5; // +3.5 on rank 1, -3.5 on rank 8
+      const towardOwnSide = p[0] === "w" ? fromCentre : -fromCentre;
+      // Pawns and kings say the most about which side is whose.
+      const weight = p[1] === "p" ? 2 : p[1] === "k" ? 1.5 : 1;
+      score += weight * towardOwnSide;
+      // A pawn on its own back rank is impossible; one on its far back rank would have promoted.
+      if (p[1] === "p" && (r === 0 || r === 7)) score -= 15;
+    }
+  return score;
+}
+
 export function lichessUrl(fen: string, viewAs: Color): string {
   const path = fen.replace(/ /g, "_");
   return `https://lichess.org/analysis/standard/${path}${viewAs === "b" ? "?color=black" : ""}`;

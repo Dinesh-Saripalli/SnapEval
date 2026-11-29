@@ -5,7 +5,8 @@ import { Chessboard, BORDER_TYPE, POINTER_EVENTS } from "cm-chessboard/src/Chess
 import { Markers, MARKER_TYPE } from "cm-chessboard/src/extensions/markers/Markers.js";
 import { fromFile, snapshot, startCamera, stopCamera, type Still } from "./capture";
 import { CornerEditor } from "./corners";
-import { warpBoard } from "./homography";
+import { detectBoard, grayFromCanvas, type Detection } from "./detect";
+import { warpBoard, type Point } from "./homography";
 import {
   buildFen,
   checkPosition,
@@ -65,7 +66,7 @@ function closeCamera() {
 }
 
 shutter.addEventListener("click", () => {
-  if (video.videoWidth) goToCorners(snapshot(video));
+  if (video.videoWidth) findBoard(snapshot(video));
 });
 
 $<HTMLInputElement>("#upload").addEventListener("change", async (e) => {
@@ -74,36 +75,87 @@ $<HTMLInputElement>("#upload").addEventListener("change", async (e) => {
   input.value = "";
   if (!file) return;
   try {
-    goToCorners(await fromFile(file));
+    findBoard(await fromFile(file));
   } catch {
     alert("That file couldn't be opened as an image.");
   }
 });
 
-$("#skip-photo").addEventListener("click", () => openEditor(null));
+$("#skip-photo").addEventListener("click", () => {
+  still = null;
+  boardCorners = null;
+  openEditor(null, true);
+});
 
-// ---------- corners ----------
+// ---------- finding the board ----------
 let still: Still | null = null;
-let cornerEditor: CornerEditor | null = null;
+let boardCorners: Point[] | null = null; // in `still` pixels, clockwise from top-left
+const busy = $("#busy");
 
-function goToCorners(image: Still) {
+/** Try to find the board; skip the corner step when the detector is confident. */
+function findBoard(image: Still) {
   still = image;
-  show("corners");
-  cornerEditor?.destroy();
-  cornerEditor = new CornerEditor($<HTMLCanvasElement>("#corner-canvas"), image);
+  busy.hidden = false;
+  // Let the "Finding the board" message paint before the (synchronous) detector runs.
+  setTimeout(() => {
+    let found: Detection | null = null;
+    try {
+      const { gray, scale } = grayFromCanvas(image);
+      found = detectBoard(gray);
+      if (found) found.corners = found.corners.map((p) => ({ x: p.x / scale, y: p.y / scale }));
+    } catch (err) {
+      console.error(err);
+    }
+    busy.hidden = true;
+    if (found?.ok) {
+      boardCorners = found.corners;
+      openEditor(warpBoard(image, found.corners, WARP_SIZE), true);
+      say("Board found automatically. If the photo below looks skewed, tap Adjust corners.");
+    } else {
+      // Only offer the guess when it rests on real grid lines; otherwise start from the default square.
+      const plausible = found && found.rows >= 4 && found.cols >= 4;
+      goToCorners(plausible ? found!.corners : null, plausible ? "unsure" : "missed");
+    }
+  }, 30);
 }
 
-$("#retake").addEventListener("click", () => show("capture"));
+// ---------- corners ----------
+let cornerEditor: CornerEditor | null = null;
+let adjusting = false; // true when the corner screen was opened from the editor
+
+function goToCorners(initial: Point[] | null, reason: "unsure" | "missed" | "adjust") {
+  if (!still) return;
+  adjusting = reason === "adjust";
+  const msg = $("#corners-msg");
+  msg.textContent =
+    reason === "missed"
+      ? "Couldn't find the board automatically. Drag the four dots onto its corners."
+      : reason === "unsure"
+        ? "Not sure this is right. Check the green grid sits on the squares and fix any dots that are off."
+        : "";
+  msg.hidden = reason === "adjust";
+  $("#retake").textContent = adjusting ? "Cancel" : "Retake";
+  show("corners");
+  cornerEditor?.destroy();
+  cornerEditor = new CornerEditor($<HTMLCanvasElement>("#corner-canvas"), still, initial ?? undefined);
+}
+
+$("#retake").addEventListener("click", () => {
+  if (adjusting) show("edit");
+  else show("capture");
+});
 $("#corners-done").addEventListener("click", () => {
   if (!still || !cornerEditor) return;
+  const corners = cornerEditor.orderedCorners();
   let warped: HTMLCanvasElement;
   try {
-    warped = warpBoard(still, cornerEditor.orderedCorners(), WARP_SIZE);
+    warped = warpBoard(still, corners, WARP_SIZE);
   } catch {
     alert("Those corners don't form a board. Spread the four dots out onto the board's corners.");
     return;
   }
-  openEditor(warped);
+  boardCorners = corners;
+  openEditor(warped, !adjusting);
 });
 
 // ---------- editor ----------
@@ -291,11 +343,15 @@ function drawReference() {
   ctx.restore();
 }
 
-function openEditor(photo: HTMLCanvasElement | null) {
+/** `fresh` is a new photo; otherwise only the corners changed and the edited position stays. */
+function openEditor(photo: HTMLCanvasElement | null, fresh: boolean) {
   state.photo = photo;
-  state.rotation = 0;
+  if (fresh) state.rotation = 0;
+  $("#adjust-corners").hidden = !photo;
   show("edit");
   render();
 }
+
+$("#adjust-corners").addEventListener("click", () => goToCorners(boardCorners, "adjust"));
 
 show("capture");
