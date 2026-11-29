@@ -1,0 +1,9 @@
+# CPU wheels are enough for a few hundred photos; for the GPU, install torch from the CUDA index instead.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+onnx
+onnxruntime
+onnxscript
+pillow
+numpy

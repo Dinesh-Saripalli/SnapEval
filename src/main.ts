@@ -7,6 +7,7 @@ import { fromFile, snapshot, startCamera, stopCamera, type Still } from "./captu
 import { CornerEditor } from "./corners";
 import { detectBoard, grayFromCanvas, type Detection } from "./detect";
 import { warpBoard, type Point } from "./homography";
+import { loadModel, recognize } from "./recognize";
 import {
   buildFen,
   checkPosition,
@@ -14,9 +15,12 @@ import {
   emptyGrid,
   getPiece,
   lichessUrl,
+  orientationFromPieces,
   possibleCastling,
+  rcToSquare,
   rotateClockwise,
   setPiece,
+  squareToRC,
   startGrid,
   toPlacement,
   type Castling,
@@ -84,6 +88,7 @@ $<HTMLInputElement>("#upload").addEventListener("change", async (e) => {
 $("#skip-photo").addEventListener("click", () => {
   still = null;
   boardCorners = null;
+  state.unsure = noFlags();
   openEditor(null, true);
 });
 
@@ -92,10 +97,53 @@ let still: Still | null = null;
 let boardCorners: Point[] | null = null; // in `still` pixels, clockwise from top-left
 const busy = $("#busy");
 
+function setBusy(text: string | null) {
+  busy.hidden = text === null;
+  if (text) $("#busy-text").textContent = text;
+}
+
+const rotateFlags = (g: boolean[][]) => g.map((row, r) => row.map((_, c) => g[7 - c][r]));
+const noFlags = () => Array.from({ length: 8 }, () => Array<boolean>(8).fill(false));
+
+/** Recognize the pieces, turn the board so White is at the bottom, and open the editor. */
+async function readPieces(image: Still, corners: Point[], intro = "") {
+  const warped = warpBoard(image, corners, WARP_SIZE);
+  setBusy("Reading the pieces…");
+  const notes = intro ? [intro] : [];
+  let turns = 0;
+  try {
+    const rec = await recognize(image, corners);
+    const orient = orientationFromPieces(rec.grid);
+    turns = orient.turns;
+    let grid = rec.grid;
+    let unsure = rec.unsure;
+    for (let i = 0; i < turns; i++) {
+      grid = rotateClockwise(grid);
+      unsure = rotateFlags(unsure);
+    }
+    state.grid = grid;
+    state.unsure = unsure;
+    const n = unsure.flat().filter(Boolean).length;
+    if (n) notes.push(`Check the ${n} circled square${n > 1 ? "s" : ""}.`);
+    if (orient.confidence < 0.5) notes.push("Not sure which side White is on: use Rotate 90° if it's wrong.");
+  } catch (err) {
+    console.error(err);
+    state.grid = emptyGrid();
+    state.unsure = noFlags();
+    notes.push("Couldn't load the piece recognizer (are you offline?). Set up the pieces by hand.");
+  }
+  state.turn = "w";
+  state.castlingOff = { K: false, Q: false, k: false, q: false };
+  setBusy(null);
+  openEditor(warped, true, turns);
+  say(notes.join(" "), 12000);
+}
+
 /** Try to find the board; skip the corner step when the detector is confident. */
 function findBoard(image: Still) {
   still = image;
-  busy.hidden = false;
+  loadModel().catch(() => {}); // start the download while the board is found
+  setBusy("Finding the board…");
   // Let the "Finding the board" message paint before the (synchronous) detector runs.
   setTimeout(() => {
     let found: Detection | null = null;
@@ -106,11 +154,10 @@ function findBoard(image: Still) {
     } catch (err) {
       console.error(err);
     }
-    busy.hidden = true;
+    setBusy(null);
     if (found?.ok) {
       boardCorners = found.corners;
-      openEditor(warpBoard(image, found.corners, WARP_SIZE), true);
-      say("Board found automatically. If the photo below looks skewed, tap Adjust corners.");
+      readPieces(image, found.corners, "Board found automatically. If the photo below looks skewed, tap Adjust corners.");
     } else {
       // Only offer the guess when it rests on real grid lines; otherwise start from the default square.
       const plausible = found && found.rows >= 4 && found.cols >= 4;
@@ -155,7 +202,8 @@ $("#corners-done").addEventListener("click", () => {
     return;
   }
   boardCorners = corners;
-  openEditor(warped, !adjusting);
+  if (adjusting) openEditor(warped, false);
+  else readPieces(still, corners);
 });
 
 // ---------- editor ----------
@@ -168,6 +216,8 @@ const state = {
   rotation: 0, // quarter turns applied to the reference photo
   tool: "wp" as Tool,
   photo: null as HTMLCanvasElement | null,
+  /** Squares the recognizer was least sure about; circled until the user touches them. */
+  unsure: Array.from({ length: 8 }, () => Array<boolean>(8).fill(false)) as boolean[][],
 };
 
 const board = new Chessboard($("#board"), {
@@ -180,6 +230,8 @@ board.enableSquareSelect(POINTER_EVENTS.pointerdown, ({ square }) => {
   const current = getPiece(state.grid, square);
   const next = state.tool === "erase" || current === state.tool ? null : state.tool;
   state.grid = setPiece(state.grid, square, next);
+  const [r, c] = squareToRC(square);
+  state.unsure[r][c] = false;
   render();
 });
 
@@ -232,6 +284,7 @@ castleBoxes.forEach((box) =>
 
 $("#rotate").addEventListener("click", () => {
   state.grid = rotateClockwise(state.grid);
+  state.unsure = rotateFlags(state.unsure);
   state.rotation = (state.rotation + 1) % 4;
   render();
 });
@@ -242,12 +295,14 @@ $("#flip").addEventListener("click", () => {
 });
 $("#start-pos").addEventListener("click", () => {
   state.grid = startGrid();
+  state.unsure = noFlags();
   state.turn = "w";
   state.castlingOff = { K: false, Q: false, k: false, q: false };
   render();
 });
 $("#clear").addEventListener("click", () => {
   state.grid = emptyGrid();
+  state.unsure = noFlags();
   render();
 });
 $("#new-photo").addEventListener("click", () => show("capture"));
@@ -261,10 +316,10 @@ function currentFen(): string {
 
 const toast = $("#toast");
 let toastTimer = 0;
-function say(text: string) {
+function say(text: string, ms = 6000) {
   toast.textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toast.textContent = ""), 6000);
+  toastTimer = window.setTimeout(() => (toast.textContent = ""), ms);
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -307,6 +362,8 @@ function render() {
   board.removeMarkers();
   for (const e of errors) for (const sq of e.squares) board.addMarker(MARKER_TYPE.frameDanger, sq);
   for (const w of warnings) for (const sq of w.squares) board.addMarker(MARKER_TYPE.frame, sq);
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) if (state.unsure[r][c]) board.addMarker(MARKER_TYPE.circle, rcToSquare(r, c));
   const list = $("#problems");
   list.replaceChildren(
     ...errors.map((e) => li(e.message, "error")),
@@ -344,14 +401,39 @@ function drawReference() {
 }
 
 /** `fresh` is a new photo; otherwise only the corners changed and the edited position stays. */
-function openEditor(photo: HTMLCanvasElement | null, fresh: boolean) {
+function openEditor(photo: HTMLCanvasElement | null, fresh: boolean, rotation = 0) {
   state.photo = photo;
-  if (fresh) state.rotation = 0;
-  $("#adjust-corners").hidden = !photo;
+  if (fresh) state.rotation = rotation;
+  for (const id of ["#adjust-corners", "#save-example", "#model-note"]) $(id).hidden = !photo;
   show("edit");
   render();
 }
 
 $("#adjust-corners").addEventListener("click", () => goToCorners(boardCorners, "adjust"));
+
+/**
+ * Download the photo, its corners and the corrected position as one JSON file, for
+ * ml/finetune.py (put it in training-data/examples/). Labels are stored in the photo's own
+ * orientation, so the user's rotations are undone first.
+ */
+$("#save-example").addEventListener("click", () => {
+  if (!still || !boardCorners) return;
+  let grid = state.grid;
+  for (let i = 0; i < (4 - state.rotation) % 4; i++) grid = rotateClockwise(grid);
+  const example = {
+    version: 1,
+    created: new Date().toISOString(),
+    corners: boardCorners.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
+    rows: toPlacement(grid).split("/"),
+    image: still.toDataURL("image/jpeg", 0.92),
+  };
+  const stamp = example.created.replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(example)], { type: "application/json" }));
+  a.download = `snapeval-${stamp}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  say("Saved. Copy the file into training-data/examples on your laptop.");
+});
 
 show("capture");

@@ -12,13 +12,14 @@
       <span class="tag">photo → engine</span>
     </header>
 
+    <div id="busy" class="busy" hidden><span class="spinner"></span><span id="busy-text">Finding the board…</span></div>
+
     <!-- 1. Take or upload a photo -->
     <section id="screen-capture" class="screen">
       <div class="viewfinder">
         <video id="video" playsinline muted></video>
         <div class="guide" aria-hidden="true"></div>
         <p id="camera-msg" class="camera-msg" hidden></p>
-        <div id="busy" class="busy" hidden><span class="spinner"></span>Finding the board…</div>
       </div>
       <p class="hint">Fit the whole board inside the square. Straight overhead or slightly angled both work.</p>
       <div class="row">
@@ -58,6 +59,7 @@
         <div class="panel">
           <div class="palette" id="palette" role="toolbar" aria-label="Piece to place"></div>
           <p class="hint small">Pick a piece, then tap squares. Tap a square holding the same piece to clear it.</p>
+          <p id="model-note" class="hint small" hidden>Early piece recognizer, trained on 5 photos of one set: expect mistakes. Circled squares are the ones it's least sure about.</p>
 
           <div class="row wrap">
             <div class="seg" role="radiogroup" aria-label="Side to move">
@@ -93,6 +95,7 @@
 
           <div class="row">
             <button id="adjust-corners" hidden>Adjust corners</button>
+            <button id="save-example" hidden title="Download this photo with the corrected position, to train the recognizer">Save as training example</button>
             <button id="new-photo">New photo</button>
           </div>
         </div>

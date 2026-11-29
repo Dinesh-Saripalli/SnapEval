@@ -4,11 +4,12 @@ import { apply, homography, orderClockwise, squareCorners, type Point } from "./
 const HANDLE_HIT = 36; // touch radius in CSS pixels
 const LOUPE = 110; // magnifier diameter in CSS pixels
 const ZOOM = 3;
+const PAD = 0.08; // margin around the photo (fraction of its longer side) so corners just outside the frame stay reachable
 
 export class CornerEditor {
   private ctx: CanvasRenderingContext2D;
   private scale = 1; // image px -> CSS px
-  private offset: Point = { x: 0, y: 0 };
+  private pad = 0; // in image pixels
   private dragging = -1;
   private pointer: Point | null = null;
   corners: Point[] = [];
@@ -17,8 +18,12 @@ export class CornerEditor {
     this.ctx = canvas.getContext("2d")!;
     const { width: w, height: h } = image;
     const inset = 0.15;
-    // Keep detected corners on the photo so every handle can be grabbed.
-    const clamp = (p: Point) => ({ x: Math.max(0, Math.min(w, p.x)), y: Math.max(0, Math.min(h, p.y)) });
+    this.pad = PAD * Math.max(w, h);
+    // A board corner can lie just outside the photo; keep it where it is unless it's beyond the margin.
+    const clamp = (p: Point) => ({
+      x: Math.max(-this.pad, Math.min(w + this.pad, p.x)),
+      y: Math.max(-this.pad, Math.min(h + this.pad, p.y)),
+    });
     this.corners = initial
       ? initial.map(clamp)
       : [
@@ -51,9 +56,11 @@ export class CornerEditor {
   private layout = () => {
     const box = this.canvas.parentElement!.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    this.scale = Math.min(box.width / this.image.width, box.height / this.image.height);
-    const cssW = this.image.width * this.scale;
-    const cssH = this.image.height * this.scale;
+    const fullW = this.image.width + 2 * this.pad;
+    const fullH = this.image.height + 2 * this.pad;
+    this.scale = Math.min(box.width / fullW, box.height / fullH);
+    const cssW = fullW * this.scale;
+    const cssH = fullH * this.scale;
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
     this.canvas.width = Math.round(cssW * dpr);
@@ -64,7 +71,7 @@ export class CornerEditor {
 
   private toImage(e: PointerEvent): Point {
     const r = this.canvas.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / this.scale, y: (e.clientY - r.top) / this.scale };
+    return { x: (e.clientX - r.left) / this.scale - this.pad, y: (e.clientY - r.top) / this.scale - this.pad };
   }
 
   private onDown = (e: PointerEvent) => {
@@ -89,8 +96,8 @@ export class CornerEditor {
   private onMove = (e: PointerEvent) => {
     if (this.dragging < 0) return;
     const p = this.toImage(e);
-    p.x = Math.max(0, Math.min(this.image.width, p.x));
-    p.y = Math.max(0, Math.min(this.image.height, p.y));
+    p.x = Math.max(-this.pad, Math.min(this.image.width + this.pad, p.x));
+    p.y = Math.max(-this.pad, Math.min(this.image.height + this.pad, p.y));
     this.corners[this.dragging] = p;
     this.pointer = p;
     this.draw();
@@ -107,7 +114,12 @@ export class CornerEditor {
     const s = this.scale;
     const w = this.image.width * s;
     const h = this.image.height * s;
-    ctx.clearRect(0, 0, w, h);
+    const o = this.pad * s;
+    ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+    ctx.clearRect(0, 0, w + 2 * o, h + 2 * o);
+    ctx.fillStyle = "#111";
+    ctx.fillRect(0, 0, w + 2 * o, h + 2 * o);
+    ctx.translate(o, o); // draw in photo coordinates; the margin sits around it
     ctx.drawImage(this.image, 0, 0, w, h);
 
     const quad = this.orderedCorners();
@@ -144,16 +156,19 @@ export class CornerEditor {
       ctx.stroke();
     });
 
-    if (this.pointer) this.drawLoupe(this.pointer);
+    if (this.pointer) {
+      ctx.translate(-o, -o);
+      this.drawLoupe(this.pointer);
+    }
   }
 
   /** Magnified view of the area under the finger, in the corner away from it. */
   private drawLoupe(p: Point) {
     const ctx = this.ctx;
     const s = this.scale;
-    const w = this.image.width * s;
+    const w = (this.image.width + 2 * this.pad) * s;
     const r = LOUPE / 2;
-    const cx = p.x * s < w / 2 ? w - r - 8 : r + 8;
+    const cx = (p.x + this.pad) * s < w / 2 ? w - r - 8 : r + 8;
     const cy = r + 8;
     const srcR = r / (ZOOM * s);
     ctx.save();

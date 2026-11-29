@@ -5,3 +5,6 @@ public/assets/
 training-data/
 *.log
 .claude/settings.local.json
+ml/downloads/
+ml/.venv/
+ml/models/
