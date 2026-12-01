@@ -8,7 +8,7 @@ Photograph a physical chess board with your phone and open the position in an en
 
 1. **Photo**: take one with the live camera (HTTPS needed; works in iPhone Safari and Android Chrome) or upload one from your gallery.
 2. **Board**: the board is found automatically. If the app isn't sure, you check or drag the four corners yourself.
-3. **Pieces**: a small model (MobileNetV3, about 6 MB) reads every square on the phone, and the board is turned so White sits at the bottom, judged from the pieces alone. Squares it's unsure about are circled.
+3. **Pieces**: a small model (about 3.4 MB) reads every square on the phone, and the board is turned so White sits at the bottom, judged from the pieces alone. Squares it's unsure about are circled.
 4. **Review**: fix the position on an editable board. Set the side to move. Castling rights are inferred from where the kings and rooks stand, and you can untick them. Impossible positions are highlighted and block export.
 5. **Export**: Open in Lichess, Open in Chess.com, or Copy FEN.
 
@@ -32,7 +32,7 @@ npm run build
 
 ### Training the piece recognizer
 
-The model is trained only on photos of your own set, which stay out of the repo (`training-data/` is gitignored).
+The model is [ChessLens](https://github.com/zeljko1611/ChessLens)'s square classifier, already trained on many plastic tournament sets, fine-tuned on your own photos. Those photos stay out of the repo (`training-data/` is gitignored).
 
 1. In the app, fix a photo's position, then tap **Save as training example**. That downloads a `snapeval-*.json` file holding the photo, its corners and the position.
 2. Copy those files into `training-data/examples/` on the laptop.
@@ -41,12 +41,12 @@ The model is trained only on photos of your own set, which stay out of the repo 
 ```sh
 python -m venv ml/.venv
 ml/.venv/Scripts/python -m pip install -r ml/requirements.txt
-ml/.venv/Scripts/python ml/finetune.py --holdout   # accuracy on photos left out of training
+ml/.venv/Scripts/python ml/finetune.py --holdout   # accuracy on each position when left out of training
 ml/.venv/Scripts/python ml/finetune.py --export    # writes public/models/squares.onnx
 ```
 
-The default MobileNetV3 starts from PyTorch's ImageNet weights, which download on the first run. To compare against chesscog's ResNet18 (`--arch resnet18`), first unzip chesscog's `occupancy_classifier.zip` release into `ml/downloads/`. `ml/crops.py` and `src/recognize.ts` must crop squares identically.
+ChessLens's weights download into `ml/downloads/` on the first run. `--holdout` also takes patterns, such as `--holdout "K*"` to leave out every position of one game at once. `ml/crops.py` and `src/recognize.ts` must crop squares identically.
 
 Pushing to `main` deploys to GitHub Pages through `.github/workflows/pages.yml`.
 
-Built with TypeScript, Vite, [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT), [chess.js](https://github.com/jhlywa/chess.js) (BSD-2) and [ONNX Runtime Web](https://onnxruntime.ai) (MIT). Training starts from [chesscog](https://github.com/georg-wolflein/chesscog) (MIT) and torchvision's MobileNetV3 (BSD-3).
+Built with TypeScript, Vite, [cm-chessboard](https://github.com/shaack/cm-chessboard) (MIT), [chess.js](https://github.com/jhlywa/chess.js) (BSD-2) and [ONNX Runtime Web](https://onnxruntime.ai) (MIT). The piece model is fine-tuned from [ChessLens](https://github.com/zeljko1611/ChessLens) (MIT, copyright 2026 zeljko1611; licence in `licenses/ChessLens-LICENSE.txt`), whose network, crop recipe and augmentation `ml/finetune.py` and `ml/crops.py` follow.

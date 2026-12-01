@@ -1,84 +1,117 @@
-"""Train the 13-class square classifier (empty + 12 pieces) on the user's own photos.
+"""Fine-tune the 13-class square classifier (empty + 12 pieces) on our labeled photos.
 
-Starts from chesscog's ResNet18 occupancy weights (MIT; already trained on chess squares).
-Data: training-data/real (start positions) and training-data/examples/*.json, which the
-app's "Save as training example" button produces.
+The network and its starting weights are ChessLens's square CNN (github.com/zeljko1611/ChessLens,
+MIT), already trained on many plastic tournament sets; the weights are downloaded on the first run.
+Data: training-data/real (start positions) and training-data/examples/*.json, which the app's
+"Save as training example" button produces.
 
-    ml/.venv/Scripts/python ml/finetune.py --holdout   # leave-one-position-out accuracy
-    ml/.venv/Scripts/python ml/finetune.py --export    # train on everything, write public/models/squares.onnx
+    ml/.venv/Scripts/python ml/finetune.py --holdout "K*" I   # accuracy on groups left out of training
+    ml/.venv/Scripts/python ml/finetune.py --export           # train on everything, write public/models/squares.onnx
 """
 import argparse
 import random
+import urllib.request
+from fnmatch import fnmatchcase as fnmatch
 from pathlib import Path
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch import nn
 
-from convert_chesscog import DL, load
-from crops import CLASSES, H_IN, W_IN, load_examples, square_crops, to_input
+from crops import CLASSES, H_IN, MEAN, STD, W_IN, load_examples, square_crops
 
 ROOT = Path(__file__).parent.parent
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+WEIGHTS_URL = "https://raw.githubusercontent.com/zeljko1611/ChessLens/HEAD/models/square_cnn.pt"
+WEIGHTS = Path(__file__).parent / "downloads" / "chesslens_square_cnn.pt"
 
 
-def build(examples, jitter=6):
+def conv_block(cin: int, cout: int) -> nn.Sequential:
+    return nn.Sequential(
+        nn.Conv2d(cin, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
+        nn.Conv2d(cout, cout, 3, padding=1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
+    )
+
+
+class SquareNet(nn.Module):
+    """ChessLens's small VGG-like network (~0.84M parameters), from its training/train_cnn.py."""
+
+    def __init__(self, num_classes: int = len(CLASSES)):
+        super().__init__()
+        self.features = nn.Sequential(
+            conv_block(3, 32), nn.MaxPool2d(2), conv_block(32, 64), nn.MaxPool2d(2),
+            conv_block(64, 128), nn.MaxPool2d(2), conv_block(128, 192),
+        )
+        self.head = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Dropout(0.3), nn.Linear(192, num_classes))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.head(self.features(x))
+
+
+def pretrained() -> SquareNet:
+    if not WEIGHTS.exists():
+        WEIGHTS.parent.mkdir(exist_ok=True)
+        print(f"downloading {WEIGHTS_URL}", flush=True)
+        urllib.request.urlretrieve(WEIGHTS_URL, WEIGHTS)
+    model = SquareNet()
+    model.load_state_dict(torch.load(WEIGHTS, map_location="cpu"))  # its classes are in our CLASSES order
+    return model
+
+
+def build(examples, jitter=4):
+    """uint8 crops (N, 3, H, W) and labels; extra copies with the corners moved a few pixels."""
     xs, ys = [], []
     for ex in examples:
         for k in range(jitter):
             cs = ex["corners"] if k == 0 else [[x + random.uniform(-5, 5), y + random.uniform(-5, 5)] for x, y in ex["corners"]]
-            xs.append(square_crops(ex["image"], cs))
+            xs.append(square_crops(ex["image"], cs).transpose(0, 3, 1, 2))
             ys += [CLASSES.index(l) for l in ex["labels"]]
-    return torch.from_numpy(to_input(np.concatenate(xs))), torch.tensor(ys)
+    return torch.from_numpy(np.concatenate(xs)), torch.tensor(ys)
 
 
 def augment(x: torch.Tensor) -> torch.Tensor:
-    if random.random() < .5:
-        x = x.flip(3)
-    b = x.shape[0]
-    gain = 1 + (torch.rand(b, 1, 1, 1, device=x.device) - .5) * .5
-    bias = (torch.rand(b, 3, 1, 1, device=x.device) - .5) * .4
-    return x * gain + bias
+    """ChessLens's augmentation on [0, 1] RGB: flips, small shifts, light, colour, greyscale, blur, noise."""
+    b, dev = x.shape[0], x.device
+    u = lambda *shape, lo, hi: torch.empty(*shape, device=dev).uniform_(lo, hi)
+    pick = lambda p: (torch.rand(b, device=dev) < p).view(b, 1, 1, 1)
+    x = torch.where(pick(.5), x.flip(-1), x)
+    theta = torch.zeros(b, 2, 3, device=dev)
+    theta[:, 0, 0] = theta[:, 1, 1] = u(b, lo=.92, hi=1.08)
+    theta[:, 0, 2] = u(b, lo=-.1, hi=.1)
+    theta[:, 1, 2] = u(b, lo=-.06, hi=.06)
+    x = F.grid_sample(x, F.affine_grid(theta, list(x.shape), align_corners=False), padding_mode="border", align_corners=False)
+    mean = x.mean(dim=(1, 2, 3), keepdim=True)
+    x = (x - mean) * u(b, 1, 1, 1, lo=.6, hi=1.4) + mean
+    x = x * u(b, 1, 1, 1, lo=.65, hi=1.35) * u(b, 3, 1, 1, lo=.8, hi=1.2) + u(b, 3, 1, 1, lo=-.06, hi=.06)
+    x = torch.where(pick(.2), x.mean(1, keepdim=True).expand_as(x), x)
+    x = torch.where(pick(.3), F.avg_pool2d(F.pad(x, (1, 1, 1, 1), mode="replicate"), 3, stride=1), x)
+    x = x + torch.randn_like(x) * u(b, 1, 1, 1, lo=0, hi=.05)
+    return x.clamp(0, 1)
 
 
-ARCH = "mnv3"
-
-
-def make_model(arch: str) -> nn.Module:
-    if arch == "resnet18":  # chesscog's occupancy backbone: accurate but ~6 s per photo in a browser
-        model = load(DL / "occupancy_classifier" / "ResNet.pt").model
-        model.fc = nn.Linear(model.fc.in_features, len(CLASSES))
-        return model
-    from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
-    model = mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.IMAGENET1K_V1)
-    model.classifier[-1] = nn.Linear(model.classifier[-1].in_features, len(CLASSES))
-    return model
-
-
-def train(examples, epochs=12):
+def train(examples, epochs=15, lr=5e-4):
     xt, yt = build(examples)
     xt, yt = xt.to(DEVICE), yt.to(DEVICE)
-    model = make_model(ARCH)
-    model.to(DEVICE)
-    steps = epochs * ((len(xt) + 63) // 64)
-    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, 1e-3, total_steps=steps)
-    counts = torch.bincount(yt, minlength=len(CLASSES)).float().clamp(min=1)
-    loss_fn = nn.CrossEntropyLoss(weight=(counts.sum() / counts) ** .5)
+    model = pretrained().to(DEVICE)
+    steps = epochs * ((len(xt) + 127) // 128)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=steps)
     for _ in range(epochs):
         model.train()
         perm = torch.randperm(len(xt), device=DEVICE)
-        for i in range(0, len(xt), 64):
-            idx = perm[i:i + 64]
+        for i in range(0, len(xt), 128):
+            idx = perm[i:i + 128]
             opt.zero_grad()
-            loss_fn(model(augment(xt[idx])), yt[idx]).backward()
+            x = (augment(xt[idx].float() / 255) - MEAN) / STD
+            F.cross_entropy(model(x), yt[idx]).backward()
             opt.step(); sched.step()
     return model.eval().cpu()
 
 
 @torch.no_grad()
 def score(model, ex):
-    x = torch.from_numpy(to_input(square_crops(ex["image"], ex["corners"])))
+    x = (torch.from_numpy(square_crops(ex["image"], ex["corners"]).transpose(0, 3, 1, 2)).float() / 255 - MEAN) / STD
     pred = [CLASSES[k] for k in model(x).argmax(1).tolist()]
     truth = ex["labels"]
     pieces = [(a, b) for a, b in zip(pred, truth) if b != "empty"]
@@ -88,13 +121,10 @@ def score(model, ex):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--holdout", nargs="*", metavar="GROUP",
-                    help="hold out each position group in turn (all groups if none named)")
+                    help="hold out each position group in turn (all if none named); a pattern like 'K*' holds out several")
     ap.add_argument("--export", action="store_true")
-    ap.add_argument("--epochs", type=int, default=12)
-    ap.add_argument("--arch", choices=["mnv3", "resnet18"], default="mnv3")
+    ap.add_argument("--epochs", type=int, default=15)
     a = ap.parse_args()
-    global ARCH
-    ARCH = a.arch
     random.seed(0); torch.manual_seed(0)
     examples = load_examples(ROOT / "training-data")
     print(f"{len(examples)} photos, training on {DEVICE}", flush=True)
@@ -103,28 +133,20 @@ def main():
         groups = a.holdout or sorted({e["group"] for e in examples})
         tot = np.zeros(4)
         for g in groups:
-            test = [e for e in examples if e["group"] == g]
-            model = train([e for e in examples if e["group"] != g], a.epochs)
-            for ex in test:
-                sq, pc, n = score(model, ex)
-                tot += (sq, pc, n, 1)
-                print(f"  held out {g}/{ex['name']}: squares {sq}/64, pieces {pc}/{n}", flush=True)
-        print(f"squares {tot[0] / 64 / tot[3]:.1%}, pieces {tot[1] / tot[2]:.1%} over {int(tot[3])} photos")
+            test = [e for e in examples if fnmatch(e["group"], g)]
+            base, model = pretrained().eval(), train([e for e in examples if not fnmatch(e["group"], g)], a.epochs)
+            for name, m in (("before fine-tuning", base), ("after", model)):
+                t = np.sum([score(m, ex) for ex in test], 0)
+                print(f"  {g}, {name}: squares {t[0] / 64 / len(test):.1%}, pieces {t[1] / t[2]:.1%} ({len(test)} photos)", flush=True)
+            tot += (*t, len(test))
+        print(f"after fine-tuning: squares {tot[0] / 64 / tot[3]:.1%}, pieces {tot[1] / tot[2]:.1%} over {int(tot[3])} photos")
     if a.export:
         model = train(examples, a.epochs)
-        out = ROOT / "public" / "models"
-        out.mkdir(parents=True, exist_ok=True)
-        fp32 = Path(__file__).parent / "models" / "squares_fp32.onnx"
-        fp32.parent.mkdir(exist_ok=True)
-        torch.onnx.export(model, torch.randn(1, 3, H_IN, W_IN), fp32, input_names=["input"], output_names=["logits"],
+        out = ROOT / "public" / "models" / "squares.onnx"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        torch.onnx.export(model, torch.zeros(1, 3, H_IN, W_IN), out, input_names=["input"], output_names=["logits"],
                           dynamic_axes={"input": {0: "batch"}, "logits": {0: "batch"}}, opset_version=17, dynamo=False)
-        dst = out / "squares.onnx"
-        if ARCH == "resnet18":  # big enough that 8-bit weights are worth it
-            from onnxruntime.quantization import QuantType, quantize_dynamic
-            quantize_dynamic(str(fp32), str(dst), weight_type=QuantType.QUInt8)
-        else:
-            dst.write_bytes(fp32.read_bytes())
-        print("wrote", dst, dst.stat().st_size // 1024, "KB")
+        print(f"wrote {out} {out.stat().st_size // 1024} KB")
 
 
 if __name__ == "__main__":

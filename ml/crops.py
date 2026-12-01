@@ -1,8 +1,10 @@
 """Square crops for the piece classifier. Must match src/recognize.ts exactly.
 
-Each square becomes a W_IN x H_IN crop sampled straight from the photo through the board
-homography: SIDE squares of extra width on each side and UP squares of extra height above
-(pieces stand up from their square, toward the top of the flattened board).
+The recipe follows ChessLens (github.com/zeljko1611/ChessLens, MIT), whose CNN we fine-tune:
+take the axis-aligned box around a square as it appears in the photo, widen it by PAD of its
+width on each side, and make it 2x as tall as it is wide, reaching from just below the square up
+over the piece standing on it. That box is resized to W_IN x H_IN by averaging KxK bilinear
+samples per output pixel (close to an area resize); pixels outside the photo repeat its edge.
 """
 import base64
 import io
@@ -12,12 +14,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-MAX_SIDE = 800       # photos are downscaled to this before sampling
-SIDE = 0.25
-UP = 1.6
-W_IN, H_IN = 48, 96
-MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+MAX_SIDE = 1600      # the app downscales photos to this before anything else (src/capture.ts)
+PAD = 0.1            # extra width on each side, as a fraction of the square's width
+TALL = 2.0           # crop height / crop width
+BELOW = 0.05         # how far the crop reaches below the square, as a fraction of its width
+W_IN, H_IN = 32, 64
+K = 3                # samples per output pixel along each axis
+MEAN, STD = 0.5, 0.25
 CLASSES = ["empty", "wp", "wn", "wb", "wr", "wq", "wk", "bp", "bn", "bb", "br", "bq", "bk"]
 
 
@@ -30,6 +33,21 @@ def homography(src, dst) -> np.ndarray:
     return vt[-1].reshape(3, 3) / vt[-1, -1]
 
 
+def crop_boxes(m: np.ndarray) -> np.ndarray:
+    """(64, 4) left, top, right, bottom of each square's crop, in photo pixels, reading order."""
+    g = np.array([[c, r, 1] for r in range(9) for c in range(9)], np.float64) @ m.T
+    pts = (g[:, :2] / g[:, 2:]).reshape(9, 9, 2)
+    boxes = []
+    for r in range(8):
+        for c in range(8):
+            q = pts[[r, r, r + 1, r + 1], [c, c + 1, c + 1, c]]
+            x0, x1, bottom = q[:, 0].min(), q[:, 0].max(), q[:, 1].max()
+            w = x1 - x0
+            p = PAD * w
+            boxes.append([x0 - p, bottom - TALL * (w + 2 * p), x1 + p, bottom + BELOW * w])
+    return np.array(boxes)
+
+
 def square_crops(img: Image.Image, corners) -> np.ndarray:
     """(64, H_IN, W_IN, 3) uint8 crops in reading order; row 0 is the top of the flattened board."""
     s = min(1.0, MAX_SIDE / max(img.size))
@@ -38,25 +56,23 @@ def square_crops(img: Image.Image, corners) -> np.ndarray:
     px = np.asarray(img.convert("RGB"), dtype=np.float32)
     h, w = px.shape[:2]
     m = homography([(0, 0), (8, 0), (8, 8), (0, 8)], [(x * s, y * s) for x, y in corners])
+    b = crop_boxes(m)[:, :, None, None]  # (64, 4, 1, 1)
 
-    u = (np.arange(W_IN) + 0.5) / W_IN * (1 + 2 * SIDE) - SIDE
-    v = (np.arange(H_IN) + 0.5) / H_IN * (1 + UP) - UP
-    rr, cc = np.divmod(np.arange(64), 8)
-    bx = cc[:, None, None] + u[None, None, :] + 0 * v[None, :, None]
-    by = rr[:, None, None] + v[None, :, None] + 0 * u[None, None, :]
-    d = m[2, 0] * bx + m[2, 1] * by + m[2, 2]
-    x = (m[0, 0] * bx + m[0, 1] * by + m[0, 2]) / d - 0.5
-    y = (m[1, 0] * bx + m[1, 1] * by + m[1, 2]) / d - 0.5
+    sub = (np.arange(K) + 0.5) / K
+    fu = ((np.arange(W_IN)[:, None] + sub[None, :]) / W_IN).ravel()  # (W_IN*K,)
+    fv = ((np.arange(H_IN)[:, None] + sub[None, :]) / H_IN).ravel()
+    x = b[:, 0] + fu[None, None, :] * (b[:, 2] - b[:, 0]) - 0.5      # (64, 1, W_IN*K)
+    y = b[:, 1] + fv[None, :, None] * (b[:, 3] - b[:, 1]) - 0.5      # (64, H_IN*K, 1)
+    x, y = np.broadcast_arrays(x, y)
 
     x0 = np.floor(x).astype(int); y0 = np.floor(y).astype(int)
     fx = (x - x0)[..., None]; fy = (y - y0)[..., None]
-    out = np.zeros(x.shape + (3,), dtype=np.float32)
+    out = np.zeros(x.shape + (3,), dtype=np.float64)
     for dy, wy in ((0, 1 - fy), (1, fy)):
         for dx, wx in ((0, 1 - fx), (1, fx)):
-            xi = x0 + dx; yi = y0 + dy
-            ok = (xi >= 0) & (xi < w) & (yi >= 0) & (yi < h)
-            out += np.where(ok[..., None], px[yi.clip(0, h - 1), xi.clip(0, w - 1)], 0) * wx * wy
-    return out.round().clip(0, 255).astype(np.uint8)
+            out += px[(y0 + dy).clip(0, h - 1), (x0 + dx).clip(0, w - 1)] * wx * wy
+    out = out.reshape(64, H_IN, K, W_IN, K, 3).mean(axis=(2, 4))
+    return np.floor(out + 0.5).clip(0, 255).astype(np.uint8)  # floor(x + .5) = JavaScript's Math.round
 
 
 def to_input(crops: np.ndarray) -> np.ndarray:
