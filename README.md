@@ -8,7 +8,7 @@ Photograph a physical chess board with your phone and open the position in an en
 
 1. **Photo**: take one with the live camera (HTTPS needed; works in iPhone Safari and Android Chrome) or upload one from your gallery.
 2. **Board**: the board is found automatically. If the app isn't sure, you check or drag the four corners yourself.
-3. **Pieces**: a small model (about 3.4 MB) reads every square on the phone, and the board is turned so White sits at the bottom, judged from the pieces alone. Squares it's unsure about are circled.
+3. **Pieces**: a small model reads every square on the phone (on the GPU where the browser has WebGPU). Which side is White's is judged from the pieces alone, and the board is shown from where the photo was taken: from Black's side as Black, from White's side or from the side as White (with a one-tap switch). When the pieces don't make it clear, the app asks where White was. Squares it's unsure about are circled.
 4. **Review**: fix the position on an editable board. Set the side to move. Castling rights are inferred from where the kings and rooks stand, and you can untick them. Impossible positions are highlighted and block export.
 5. **Export**: Open in Lichess, Open in Chess.com, or Copy FEN.
 

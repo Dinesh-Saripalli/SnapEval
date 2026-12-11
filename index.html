@@ -49,6 +49,22 @@
     <section id="screen-edit" class="screen" hidden>
       <div class="edit-layout">
         <div class="boards">
+          <div id="ask-white" class="ask" hidden>
+            <p>Where was White when you took the photo?</p>
+            <div class="row wrap">
+              <button data-white="near">Nearest me</button>
+              <button data-white="far">Far side</button>
+              <button data-white="left">On my left</button>
+              <button data-white="right">On my right</button>
+            </div>
+          </div>
+          <div id="ask-view" class="ask" hidden>
+            <p>You took this from the side.</p>
+            <div class="seg" role="radiogroup" aria-label="View the board as">
+              <button data-view="w">View as White</button>
+              <button data-view="b">View as Black</button>
+            </div>
+          </div>
           <div id="board" class="board"></div>
           <details id="ref-wrap" class="ref" hidden open>
             <summary>Your photo</summary>

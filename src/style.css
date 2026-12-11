@@ -355,3 +355,14 @@ button.big {
   font-size: 14px;
   color: var(--accent);
 }
+
+/* Questions shown above the board after a photo (which side White was on, how to view it). */
+.ask {
+  border: 1px solid #454a54;
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+.ask p {
+  margin: 0 0 6px;
+}

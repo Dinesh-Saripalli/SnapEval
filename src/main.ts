@@ -111,21 +111,17 @@ async function readPieces(image: Still, corners: Point[], intro = "") {
   setBusy("Reading the pieces…");
   const notes = intro ? [intro] : [];
   let turns = 0;
+  let askWhere = false;
   try {
     const rec = await recognize(image, corners);
     const orient = orientationFromPieces(rec.grid);
     turns = orient.turns;
-    let grid = rec.grid;
-    let unsure = rec.unsure;
-    for (let i = 0; i < turns; i++) {
-      grid = rotateClockwise(grid);
-      unsure = rotateFlags(unsure);
-    }
-    state.grid = grid;
-    state.unsure = unsure;
-    const n = unsure.flat().filter(Boolean).length;
+    // Kept in the photo's orientation here; setTurns() below turns it so White is on ranks 1-2.
+    state.grid = rec.grid;
+    state.unsure = rec.unsure;
+    const n = rec.unsure.flat().filter(Boolean).length;
     if (n) notes.push(`Check the ${n} circled square${n > 1 ? "s" : ""}.`);
-    if (orient.confidence < 0.5) notes.push("Not sure which side White is on: use Rotate 90° if it's wrong.");
+    askWhere = orient.confidence < 0.5;
     // On our test photos, shots from above 55 degrees had about 4x fewer misread pieces than lower ones.
     if (cameraElevation(corners, image.width, image.height) < 50)
       notes.push("Tip: hold the phone higher, more above the board. Pieces are read far more reliably from above.");
@@ -138,7 +134,11 @@ async function readPieces(image: Still, corners: Point[], intro = "") {
   state.turn = "w";
   state.castlingOff = { K: false, Q: false, k: false, q: false };
   setBusy(null);
-  openEditor(warped, true, turns);
+  openEditor(warped, true);
+  setTurns(turns);
+  // Unsure which side is White's: ask first; the side-view question waits for that answer.
+  $("#ask-white").hidden = !askWhere;
+  if (askWhere) $("#ask-view").hidden = true;
   say(notes.join(" "), 12000);
 }
 
@@ -285,17 +285,47 @@ castleBoxes.forEach((box) =>
   }),
 );
 
+/**
+ * Turn the position so that `turns` clockwise quarter turns separate it from the photo (the photo's
+ * bottom edge is the side the camera was on), then view it from where the camera was: from White's
+ * side as White, from Black's side as Black, and from the side as White unless the user picks Black.
+ * Squares the user already edited turn with the rest.
+ */
+function setTurns(turns: number) {
+  turns = ((turns % 4) + 4) % 4;
+  for (let i = 0; i < (turns - state.rotation + 4) % 4; i++) {
+    state.grid = rotateClockwise(state.grid);
+    state.unsure = rotateFlags(state.unsure);
+  }
+  state.rotation = turns;
+  // After `turns` turns the camera's edge sits at: 0 bottom (White), 1 left, 2 top (Black), 3 right.
+  setView(turns === 2 ? "b" : "w");
+  $("#ask-view").hidden = turns % 2 === 0;
+}
+
+function setView(color: Color) {
+  state.viewAs = color;
+  board.setOrientation(color);
+  document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === color));
+  render();
+}
+
 $("#rotate").addEventListener("click", () => {
-  state.grid = rotateClockwise(state.grid);
-  state.unsure = rotateFlags(state.unsure);
-  state.rotation = (state.rotation + 1) % 4;
-  render();
+  $("#ask-white").hidden = true;
+  setTurns(state.rotation + 1);
 });
-$("#flip").addEventListener("click", () => {
-  state.viewAs = state.viewAs === "w" ? "b" : "w";
-  board.setOrientation(state.viewAs);
-  render();
-});
+document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((btn) =>
+  btn.addEventListener("click", () => setView(btn.dataset.view as Color)),
+);
+// Where White sat, seen from the camera -> clockwise quarter turns from the photo to White-at-bottom.
+const WHITE_AT: Record<string, number> = { near: 0, right: 1, far: 2, left: 3 };
+document.querySelectorAll<HTMLButtonElement>("[data-white]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    $("#ask-white").hidden = true;
+    setTurns(WHITE_AT[btn.dataset.white!]);
+  }),
+);
+$("#flip").addEventListener("click", () => setView(state.viewAs === "w" ? "b" : "w"));
 $("#start-pos").addEventListener("click", () => {
   state.grid = startGrid();
   state.unsure = noFlags();
@@ -404,9 +434,10 @@ function drawReference() {
 }
 
 /** `fresh` is a new photo; otherwise only the corners changed and the edited position stays. */
-function openEditor(photo: HTMLCanvasElement | null, fresh: boolean, rotation = 0) {
+function openEditor(photo: HTMLCanvasElement | null, fresh: boolean) {
   state.photo = photo;
-  if (fresh) state.rotation = rotation;
+  if (fresh) state.rotation = 0;
+  if (fresh || !photo) $("#ask-white").hidden = $("#ask-view").hidden = true;
   for (const id of ["#adjust-corners", "#save-example", "#model-note"]) $(id).hidden = !photo;
   show("edit");
   render();
