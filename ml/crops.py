@@ -18,7 +18,13 @@ MAX_SIDE = 1600      # the app downscales photos to this before anything else (s
 PAD = 0.1            # extra width on each side, as a fraction of the square's width
 TALL = 2.0           # crop height / crop width
 BELOW = 0.05         # how far the crop reaches below the square, as a fraction of its width
-W_IN, H_IN = 32, 64
+W_IN, H_IN = 32, 64  # changed with set_size(): the app uses 48 x 96 on the GPU and 32 x 64 on the CPU
+
+
+def set_size(width: int):
+    """Crop size for square_crops (height is twice the width). Must match src/recognize.ts."""
+    global W_IN, H_IN
+    W_IN, H_IN = width, 2 * width
 K = 3                # samples per output pixel along each axis
 MEAN, STD = 0.5, 0.25
 CLASSES = ["empty", "wp", "wn", "wb", "wr", "wq", "wk", "bp", "bn", "bb", "br", "bq", "bk"]

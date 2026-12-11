@@ -160,3 +160,21 @@ export function warpBoard(source: CanvasImageSource & { width: number; height: n
   octx.putImageData(dst, 0, 0);
   return out;
 }
+
+/**
+ * Roughly how high the camera was above the board, in degrees (90 = straight down), from where the
+ * board's corners appear. Assumes a typical phone main camera (focal length about 0.8x the photo's
+ * long side); a few degrees off is fine for advice.
+ */
+export function cameraElevation(corners: Point[], width: number, height: number): number {
+  const m = homography(squareCorners(1), corners);
+  const f = 0.8 * Math.max(width, height);
+  // Columns of K^-1 H are the board's x and y axes in camera space (up to scale).
+  const col = (j: number) => [(m[j] - (width / 2) * m[6 + j]) / f, (m[3 + j] - (height / 2) * m[6 + j]) / f, m[6 + j]];
+  const unit = (v: number[]) => v.map((x) => x / Math.hypot(...v));
+  const a = unit(col(0));
+  const b = unit(col(1));
+  const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; // board's normal
+  const nz = n[2] / Math.hypot(...n);
+  return 90 - (Math.acos(Math.min(1, Math.abs(nz))) * 180) / Math.PI;
+}

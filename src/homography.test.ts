@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apply, fitHomography, homography, invert, squareCorners } from "./homography";
+import { apply, fitHomography, homography, invert, squareCorners, cameraElevation } from "./homography";
 
 describe("homography", () => {
   const quad = [
@@ -47,5 +47,18 @@ describe("homography", () => {
   it("rejects degenerate corners", () => {
     const line = [0, 1, 2, 3].map((i) => ({ x: i, y: i }));
     expect(() => homography(squareCorners(1), line)).toThrow();
+  });
+});
+
+describe("cameraElevation", () => {
+  it("is 90 degrees for a board seen straight on", () => {
+    const c = [{ x: 100, y: 100 }, { x: 500, y: 100 }, { x: 500, y: 500 }, { x: 100, y: 500 }];
+    expect(cameraElevation(c, 600, 600)).toBeCloseTo(90, 0);
+  });
+  it("is lower when the far edge looks shorter and squashed", () => {
+    const c = [{ x: 200, y: 200 }, { x: 400, y: 200 }, { x: 560, y: 450 }, { x: 40, y: 450 }];
+    const e = cameraElevation(c, 600, 600);
+    expect(e).toBeGreaterThan(10);
+    expect(e).toBeLessThan(60);
   });
 });

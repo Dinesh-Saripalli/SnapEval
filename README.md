@@ -42,7 +42,7 @@ The model is [ChessLens](https://github.com/zeljko1611/ChessLens)'s square class
 python -m venv ml/.venv
 ml/.venv/Scripts/python -m pip install -r ml/requirements.txt
 ml/.venv/Scripts/python ml/finetune.py --holdout   # accuracy on each position when left out of training
-ml/.venv/Scripts/python ml/finetune.py --export    # writes public/models/squares.onnx
+ml/.venv/Scripts/python ml/finetune.py --export    # writes public/models/squares48.onnx (GPU) and squares-q8.onnx (CPU)
 ```
 
 ChessLens's weights download into `ml/downloads/` on the first run. `--holdout` also takes patterns, such as `--holdout "K*"` to leave out every position of one game at once. `ml/crops.py` and `src/recognize.ts` must crop squares identically.
