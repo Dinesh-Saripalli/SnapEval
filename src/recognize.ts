@@ -53,6 +53,11 @@ async function create(): Promise<Loaded> {
   if (!new URLSearchParams(location.search).has("cpu") && (await hasWebGpu())) {
     try {
       const ort = await import("onnxruntime-web/webgpu");
+      // This runtime's .wasm (28.7 MB) is over Cloudflare Pages' 25 MiB file limit, so it comes from
+      // jsDelivr's copy of the same npm release; scripts/drop-big-files.mjs keeps it out of dist/.
+      ort.env.wasm.wasmPaths = {
+        wasm: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
+      };
       const { w, h } = GPU_SIZE;
       const session = await ort.InferenceSession.create("./models/squares48.onnx", { executionProviders: ["webgpu"] });
       // The first run compiles the GPU shaders (about 0.6 s); do it now, while the board is being found.

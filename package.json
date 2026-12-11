@@ -7,7 +7,7 @@
   "scripts": {
     "assets": "node scripts/copy-assets.mjs",
     "dev": "npm run assets && vite --host",
-    "build": "npm run assets && vite build",
+    "build": "npm run assets && vite build && node scripts/drop-big-files.mjs",
     "preview": "vite preview --host",
     "test": "vitest run"
   },
