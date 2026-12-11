@@ -227,3 +227,16 @@ export async function recognize(image: HTMLCanvasElement, corners: Point[]): Pro
   }
   return { grid, unsure, ms: performance.now() - t0 };
 }
+
+/** What to tell the user when the recognizer won't start. */
+export function recognizerHelp(err: unknown): string {
+  if (!navigator.onLine) return "Couldn't load the piece recognizer: you seem to be offline.";
+  const detail = String((err as Error)?.message ?? err).slice(0, 120);
+  // Hardened browsers such as GrapheneOS's Vanadium turn off the JavaScript JIT by default, which
+  // leaves WebAssembly without SIMD (or without WebAssembly at all), and the recognizer needs it.
+  return (
+    `Couldn't start the piece recognizer (${detail}). ` +
+    "If your browser blocks JavaScript JIT or WebAssembly (Vanadium on GrapheneOS does by default), " +
+    "allow JavaScript JIT for this site in its site settings and reload."
+  );
+}

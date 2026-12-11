@@ -7,7 +7,7 @@ import { fromFile, snapshot, startCamera, stopCamera, type Still } from "./captu
 import { CornerEditor } from "./corners";
 import { detectBoard, grayFromCanvas, type Detection } from "./detect";
 import { cameraElevation, warpBoard, type Point } from "./homography";
-import { loadModel, recognize } from "./recognize";
+import { loadModel, recognize, recognizerHelp } from "./recognize";
 import {
   buildFen,
   checkPosition,
@@ -133,7 +133,7 @@ async function readPieces(image: Still, corners: Point[], intro = "") {
     console.error(err);
     state.grid = emptyGrid();
     state.unsure = noFlags();
-    notes.push("Couldn't load the piece recognizer (are you offline?). Set up the pieces by hand.");
+    notes.push(`${recognizerHelp(err)} Until then, set up the pieces by hand.`);
   }
   state.turn = "w";
   state.castlingOff = { K: false, Q: false, k: false, q: false };
